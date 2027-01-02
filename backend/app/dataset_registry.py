@@ -1,13 +1,16 @@
 """Synchronous local bindings for already admitted, trusted CSV originals."""
 
+import hashlib
+import json
 from pathlib import Path
 
 from backend.app.agent_contracts import ContractModel, NonBlankText
 from backend.app.csv_auditor import CSV_AUDITOR, AuditEvidence, CSVQualityAuditor
 from backend.app.csv_preparation import PreparationConfig, PreparedDataset
 from backend.app.csv_preparation_adapter import CSV_PREPARATION, CSVPreparationAdapter
-from backend.app.csv_profiler import CSVProfile
+from backend.app.csv_profiler import CSVProfile, profile_csv
 from backend.app.csv_quality import CSV_QUALITY, CSVQualityAdapter, DatasetVersion
+from backend.app.planning import DatasetProfile
 from backend.app.router import Router
 from backend.app.workflow import Completion, Dispatch, Output
 
@@ -64,6 +67,26 @@ class JobEvidence:
     @property
     def source(self) -> SourceRef:
         return self._source
+
+    def planning_profile(self, expected_source: SourceRef) -> DatasetProfile:
+        """Return a compact planning profile derived from verified source bytes."""
+        if expected_source != self.source:
+            raise ValueError("Mismatched dataset source")
+        dataset = self.source.dataset
+        # Profile a private snapshot of the exact registered dataset bytes.
+        with dataset.snapshot(self._path) as snapshot:
+            profile = profile_csv(snapshot)
+        identity = hashlib.sha256(
+            json.dumps(dataset.model_dump(), sort_keys=True).encode()
+        ).hexdigest()
+        return DatasetProfile(
+            profile_id=identity,
+            row_count=profile.row_count,
+            has_numeric_columns=any(
+                column.inferred_type in {"integer", "number"}
+                for column in profile.columns
+            ),
+        )
 
     @property
     def completions(self) -> tuple[Completion, ...]:
