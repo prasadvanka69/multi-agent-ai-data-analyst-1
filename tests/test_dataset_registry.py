@@ -32,6 +32,38 @@ def registered(tmp_path):
     return registry, path
 
 
+def test_planning_profile_uses_registered_source(registered):
+    registry, _ = registered
+    job = registry.bind("one", DATASET)
+
+    profile = job.planning_profile(job.source)
+
+    assert profile.row_count == 3
+    assert profile.has_numeric_columns is True
+    assert profile.profile_id
+
+
+def test_planning_profile_rejects_mismatched_source(registered):
+    registry, _ = registered
+    job = registry.bind("one", DATASET)
+    mismatched = SourceRef(
+        job_id="one",
+        dataset=DATASET.model_copy(update={"version": "2"}),
+    )
+
+    with pytest.raises(ValueError, match="Mismatched dataset source"):
+        job.planning_profile(mismatched)
+
+
+def test_planning_profile_rejects_changed_source_bytes(registered):
+    registry, path = registered
+    job = registry.bind("one", DATASET)
+    path.write_bytes(b"item,units\nX,999\n")
+
+    with pytest.raises(DatasetIntegrityError):
+        job.planning_profile(job.source)
+
+
 def preparation(job="one", attempt="a"):
     task = next(t for t in mock_plan().tasks if t.capability_ref == "prepare")
     return Dispatch(
